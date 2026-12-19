@@ -35,20 +35,36 @@ def entry_count(relative):
         return sum(1 for line in handle if line.strip())
 
 
+def is_sha256_hex(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]+", value):
+        return False
+    try:
+        return len(bytes.fromhex(value)) == 32
+    except ValueError:
+        return False
+
+
 def collect(problems):
     result = {"replay": {}, "failure_injection": {}}
     for fixture in REPLAY_FIXTURES:
         out = run_replay("replay", os.path.join(REPLAY_DIR, fixture))
         processed = re.search(r"^processed (\d+) entries$", out, re.M)
         facts = {"processed": int(processed.group(1)) if processed else None}
+        try:
+            bundle = json.loads(out)
+        except ValueError:
+            bundle = None
+            problems.append("%s: replay output is not valid JSON" % fixture)
         for field in HASH_FIELDS:
-            found = re.search(r'"%s":\s*"([0-9a-f]+)"' % field, out)
-            facts[field] = found.group(1) if found else None
+            value = bundle.get(field) if isinstance(bundle, dict) else None
+            facts[field] = value if isinstance(value, str) else None
         if facts["processed"] != entry_count(fixture):
             problems.append("%s: processed %s entries but the fixture has %d" % (fixture, facts["processed"], entry_count(fixture)))
         for field, value in facts.items():
             if value is None:
                 problems.append("%s: no %s in the replay output" % (fixture, field))
+            elif field in HASH_FIELDS and not is_sha256_hex(value):
+                problems.append("%s: %s is not a 32-byte SHA-256 digest: %r" % (fixture, field, value))
         result["replay"][fixture] = facts
 
     out = run_replay("failure-inject")
