@@ -20,6 +20,15 @@ REPLAY_DIR = os.path.join(ROOT, "tools", "replay")
 BASELINE = os.path.join(REPLAY_DIR, "baselines", "expected.json")
 REPLAY_FIXTURES = ["testdata/reference.ndjson", "testdata/versioned_v1.ndjson"]
 HASH_FIELDS = ["transactions_hash", "events_hash", "config_hash", "bundle_hash"]
+FAILURE_INJECTION_SCENARIOS = [
+    "corrupt_transaction",
+    "corrupt_event",
+    "corrupt_config",
+    "corrupt_bundle",
+    "missing_transaction",
+    "missing_event",
+    "missing_config",
+]
 
 
 def run_replay(*args):
@@ -71,12 +80,30 @@ def collect(problems):
     for line in out.splitlines():
         if re.search(r"Scenario '.*' error:", line):
             problems.append("failure injection reported: " + line.strip())
+    entries = [l.strip() for l in out.splitlines() if l.startswith("scenario=")]
+    processed = [l.strip() for l in out.splitlines() if re.match(r"\s*Scenario '.*' processed \d+ entries", l)]
     result["failure_injection"] = {
-        "entries": [l.strip() for l in out.splitlines() if l.startswith("scenario=")],
-        "processed": [l.strip() for l in out.splitlines() if re.match(r"\s*Scenario '.*' processed \d+ entries", l)],
+        "entries": entries,
+        "processed": processed,
     }
-    if not result["failure_injection"]["entries"]:
+    if not entries:
         problems.append("failure injection produced no per-entry results")
+    reported_scenarios = set()
+    for line in entries:
+        match = re.match(r"scenario=([^\s]+)", line)
+        if match:
+            reported_scenarios.add(match.group(1))
+    expected_scenarios = set(FAILURE_INJECTION_SCENARIOS)
+    missing = sorted(expected_scenarios - reported_scenarios)
+    unexpected = sorted(reported_scenarios - expected_scenarios)
+    if missing:
+        problems.append("failure injection missing expected scenarios: " + ", ".join(missing))
+    if unexpected:
+        problems.append("failure injection reported unexpected scenarios: " + ", ".join(unexpected))
+    for scenario in FAILURE_INJECTION_SCENARIOS:
+        count = sum(1 for line in entries if re.match(r"scenario=%s(?:\s|$)" % re.escape(scenario), line))
+        if count == 0:
+            problems.append("failure injection scenario %s produced no per-entry results" % scenario)
     return result
 
 
